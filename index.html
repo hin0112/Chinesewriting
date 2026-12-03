@@ -255,7 +255,7 @@
             <span class="w-7 h-7 rounded-full bg-amber-500 text-white text-sm font-bold flex items-center justify-center shrink-0">3</span>
             <div>
               <h2 class="text-base font-bold leading-tight">第二行：空格練習</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">自己動手在田字格裡寫寫看，寫完會自動核對並送你星星！</p>
+              <p class="text-xs text-[var(--muted-foreground)]">自己動手在田字格裡寫寫看，寫完點「寫好了！」領星星</p>
             </div>
           </div>
 
@@ -1084,85 +1084,8 @@
     }
 
     // =========================================================================
-    // 7. STEP 3: BLANK-BOX FREEHAND PRACTICE WITH AUTO-VERIFICATION (ROW 2)
+    // 7. STEP 3: BLANK-BOX FREEHAND PRACTICE (ROW 2)
     // =========================================================================
-    function normalizePointCloud(pts) {
-      if (!pts.length) return [];
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const p of pts) {
-        if (p[0] < minX) minX = p[0];
-        if (p[0] > maxX) maxX = p[0];
-        if (p[1] < minY) minY = p[1];
-        if (p[1] > maxY) maxY = p[1];
-      }
-      const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
-      const span = Math.max(maxX - minX, maxY - minY, 26);
-      const scale = 80 / span;
-      return pts.map((p) => [50 + (p[0] - cx) * scale, 50 + (p[1] - cy) * scale]);
-    }
-
-    function verifyFreehandChar(targetStrokes, userPaths) {
-      const validPaths = userPaths.filter((p) => {
-        if (p.pts.length < 2) return false;
-        let len = 0;
-        for (let i = 1; i < p.pts.length; i++) len += dist(p.pts[i - 1], p.pts[i]);
-        return len >= 3.5;
-      });
-
-      const expected = targetStrokes.length;
-      const minStrokes = expected <= 3 ? expected : Math.max(2, Math.floor(expected * 0.65));
-      if (validPaths.length < minStrokes) {
-        return { ready: false, pass: false, strokeCount: validPaths.length };
-      }
-
-      // Build resampled target & user point clouds
-      const targetPts = [];
-      targetStrokes.forEach((pts) => {
-        resamplePolyline(pts, 4.5).forEach((p) => targetPts.push(p));
-      });
-
-      const userPts = [];
-      validPaths.forEach((path) => {
-        resamplePolyline(path.pts, 4.5).forEach((p) => userPts.push(p));
-      });
-
-      if (userPts.length < 4 || targetPts.length < 2) {
-        return { ready: false, pass: false, strokeCount: validPaths.length };
-      }
-
-      const normTarget = normalizePointCloud(targetPts);
-      const normUser = normalizePointCloud(userPts);
-
-      // Bidirectional spatial overlap (toddler-friendly tolerance, rejects random scribbles)
-      let targetHits = 0;
-      const targetRadius = expected > 12 ? 24 : 22;
-      for (const tp of normTarget) {
-        for (const up of normUser) {
-          if (dist(tp, up) <= targetRadius) {
-            targetHits++;
-            break;
-          }
-        }
-      }
-      const targetCovered = targetHits / normTarget.length;
-
-      let userHits = 0;
-      const userRadius = expected > 12 ? 26 : 24;
-      for (const up of normUser) {
-        for (const tp of normTarget) {
-          if (dist(up, tp) <= userRadius) {
-            userHits++;
-            break;
-          }
-        }
-      }
-      const userPrecision = userHits / normUser.length;
-
-      const pass = targetCovered >= 0.56 && userPrecision >= 0.50;
-      return { ready: true, pass, strokeCount: validPaths.length, targetCovered, userPrecision };
-    }
-
     function createBlankBox(ch, labelText) {
       const strokes = getCharStrokes(ch);
 
@@ -1180,12 +1103,13 @@
           <div class="absolute top-2 right-2 text-2xl hidden animate-star-pop" data-star-badge>⭐</div>
         </div>
         <div class="w-full flex items-center justify-between gap-2 px-0.5">
-          <span class="text-xs font-bold px-2.5 py-1 rounded-xl bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] truncate" data-auto-status>
-            共 ${strokes.length} 筆 · 自動核對
-          </span>
           <button type="button" data-clear-btn
-            class="shrink-0 text-xs font-semibold px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)] transition">
+            class="text-xs font-semibold px-2.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)] transition">
             🔄 重寫
+          </button>
+          <button type="button" data-done-btn disabled
+            class="flex-1 text-xs font-extrabold px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed transition">
+            ✓ 寫好了！
           </button>
         </div>
         <span class="text-xs font-semibold text-[var(--muted-foreground)] -mt-1">${labelText}</span>
@@ -1196,68 +1120,44 @@
       const peekBtn = wrapper.querySelector('[data-peek-btn]');
       const starBadge = wrapper.querySelector('[data-star-badge]');
       const clearBtn = wrapper.querySelector('[data-clear-btn]');
-      const statusBadge = wrapper.querySelector('[data-auto-status]');
+      const doneBtn = wrapper.querySelector('[data-done-btn]');
 
       const state = {
         char: ch,
         completed: false,
         drawing: false,
         paths: [],
+        totalInkLen: 0,
         peeking: false,
         peekTimer: null,
-        checkTimer: null,
         canvas,
         redraw: null
       };
 
-      function setStatus(mode, text) {
-        statusBadge.textContent = text;
-        if (mode === 'pass') {
-          statusBadge.className = 'text-xs font-extrabold px-2.5 py-1 rounded-xl bg-amber-400 text-slate-900 shadow-sm truncate';
+      function updateDoneBtn() {
+        const hasWritten = state.totalInkLen >= 20;
+        if (state.completed) {
+          doneBtn.disabled = true;
+          doneBtn.textContent = '⭐ 已獲得星星';
+          doneBtn.className = 'flex-1 text-xs font-extrabold px-3 py-1.5 rounded-xl bg-amber-400 text-slate-900 shadow-sm';
           starBadge.classList.remove('hidden');
           frame.classList.add('border-amber-400', 'ring-2', 'ring-amber-400/30');
-          frame.classList.remove('border-[var(--border)]', 'border-sky-400');
-        } else if (mode === 'checking') {
-          statusBadge.className = 'text-xs font-bold px-2.5 py-1 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 truncate';
+          frame.classList.remove('border-[var(--border)]');
+        } else if (hasWritten) {
+          doneBtn.disabled = false;
+          doneBtn.textContent = '✓ 寫好了！';
+          doneBtn.className = 'flex-1 text-xs font-extrabold px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shadow-sm cursor-pointer transition';
           starBadge.classList.add('hidden');
-          frame.classList.add('border-sky-400');
-          frame.classList.remove('border-amber-400', 'ring-2', 'ring-amber-400/30', 'border-[var(--border)]');
-        } else if (mode === 'hint') {
-          statusBadge.className = 'text-xs font-bold px-2.5 py-1 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 truncate';
-          starBadge.classList.add('hidden');
-          frame.classList.remove('border-amber-400', 'ring-2', 'ring-amber-400/30', 'border-sky-400');
+          frame.classList.remove('border-amber-400', 'ring-2', 'ring-amber-400/30');
           frame.classList.add('border-[var(--border)]');
         } else {
-          statusBadge.className = 'text-xs font-bold px-2.5 py-1 rounded-xl bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] truncate';
+          doneBtn.disabled = true;
+          doneBtn.textContent = '✓ 寫好了！';
+          doneBtn.className = 'flex-1 text-xs font-extrabold px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed transition';
           starBadge.classList.add('hidden');
-          frame.classList.remove('border-amber-400', 'ring-2', 'ring-amber-400/30', 'border-sky-400');
+          frame.classList.remove('border-amber-400', 'ring-2', 'ring-amber-400/30');
           frame.classList.add('border-[var(--border)]');
         }
-      }
-
-      function scheduleAutoCheck() {
-        if (state.completed) return;
-        if (state.checkTimer) clearTimeout(state.checkTimer);
-
-        const quick = verifyFreehandChar(strokes, state.paths);
-        if (!quick.ready) {
-          setStatus('idle', `已寫 ${quick.strokeCount}/${strokes.length} 筆`);
-          return;
-        }
-
-        setStatus('checking', '🔍 自動核對中...');
-        state.checkTimer = setTimeout(() => {
-          if (state.completed || state.drawing) return;
-          const res = verifyFreehandChar(strokes, state.paths);
-          if (res.pass) {
-            state.completed = true;
-            playBoxCompleteSound();
-            setStatus('pass', '⭐ 寫得真棒！');
-            updateOverallProgress();
-          } else {
-            setStatus('hint', '再補幾筆或點「提示」看看');
-          }
-        }, 680);
       }
 
       function redraw() {
@@ -1288,9 +1188,7 @@
       }
 
       canvas.addEventListener('pointerdown', (e) => {
-        if (state.completed) return;
         e.preventDefault();
-        if (state.checkTimer) clearTimeout(state.checkTimer);
         canvas.setPointerCapture(e.pointerId);
         state.drawing = true;
         state.paths.push({ pts: [getNormPos(e)], color: inkColor });
@@ -1298,14 +1196,19 @@
       });
 
       canvas.addEventListener('pointermove', (e) => {
-        if (!state.drawing || state.completed) return;
+        if (!state.drawing) return;
         e.preventDefault();
         const pt = getNormPos(e);
         const cur = state.paths[state.paths.length - 1];
         const prev = cur.pts[cur.pts.length - 1];
-        if (dist(prev, pt) >= 0.8) {
+        const seg = dist(prev, pt);
+        if (seg >= 0.8) {
           cur.pts.push(pt);
+          state.totalInkLen += seg;
           redraw();
+          if (!state.completed && state.totalInkLen >= 20) {
+            updateDoneBtn();
+          }
         }
       });
 
@@ -1313,7 +1216,6 @@
         if (!state.drawing) return;
         state.drawing = false;
         try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
-        scheduleAutoCheck();
       };
       canvas.addEventListener('pointerup', endDraw);
       canvas.addEventListener('pointercancel', endDraw);
@@ -1329,15 +1231,23 @@
       });
 
       clearBtn.addEventListener('click', () => {
-        if (state.checkTimer) clearTimeout(state.checkTimer);
         state.completed = false;
         state.paths = [];
-        setStatus('idle', `共 ${strokes.length} 筆 · 自動核對`);
+        state.totalInkLen = 0;
+        updateDoneBtn();
         updateOverallProgress();
         redraw();
       });
 
-      setStatus('idle', `共 ${strokes.length} 筆 · 自動核對`);
+      doneBtn.addEventListener('click', () => {
+        if (state.completed || state.totalInkLen < 20) return;
+        state.completed = true;
+        playBoxCompleteSound();
+        updateDoneBtn();
+        updateOverallProgress();
+      });
+
+      updateDoneBtn();
       blankBoxes.push(state);
       return wrapper;
     }
