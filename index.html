@@ -477,11 +477,11 @@
 
     .cell {
       width: 100%;
-      max-width: 230px;
+      max-width: 250px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
     }
 
     .tianzige-box {
@@ -546,17 +546,19 @@
 
     .peek-btn {
       position: absolute;
-      top: 7px;
-      left: 7px;
+      top: 8px;
+      left: 8px;
       z-index: 4;
-      padding: 4px 10px;
+      padding: 6px 12px;
       border-radius: 999px;
-      font-size: 12px;
+      font-size: 13px;
       font-weight: 800;
       color: #FFFFFF;
-      background: rgba(30, 41, 59, 0.72);
+      background: rgba(30, 41, 59, 0.76);
+      transition: background-color 0.2s, transform 0.1s;
     }
-    .peek-btn:hover { background: rgba(30, 41, 59, 0.9); }
+    .peek-btn:hover { background: rgba(30, 41, 59, 0.92); }
+    .peek-btn.peeking { background: var(--dora-blue); }
 
     .star-stamp {
       position: absolute;
@@ -580,6 +582,27 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+    }
+
+    .cell-actions.blank-actions {
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .blank-actions .done-btn {
+      width: 100%;
+      min-height: 52px;
+      font-size: 19px;
+      padding: 12px 16px;
+      border-radius: 16px;
+    }
+
+    .blank-actions .clear-btn {
+      width: 100%;
+      min-height: 46px;
+      font-size: 16px;
+      padding: 10px 14px;
+      border-radius: 15px;
     }
 
     .cell-label {
@@ -1247,6 +1270,10 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
       if (S.demo) {
         try { S.demo.pauseAnimation(); } catch (_) {}
       }
+      S.blankBoxes.forEach((b) => {
+        if (b.peekTimer) clearTimeout(b.peekTimer);
+        if (b.peekInterval) clearInterval(b.peekInterval);
+      });
       S.demo = null;
       S.traceBoxes = [];
       S.blankBoxes = [];
@@ -1660,9 +1687,9 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
           <button type="button" class="peek-btn" data-peek>👀 提示</button>
           <div class="star-stamp hidden" data-star>⭐</div>
         </div>
-        <div class="cell-actions">
-          <button type="button" class="btn sm" data-clear>🔄 重寫</button>
-          <button type="button" class="btn sm green done-btn" data-done disabled>✓ 寫好了！</button>
+        <div class="cell-actions blank-actions">
+          <button type="button" class="btn green done-btn" data-done disabled>✓ 寫好了！</button>
+          <button type="button" class="btn clear-btn" data-clear>🔄 重寫</button>
         </div>
       `;
 
@@ -1682,8 +1709,17 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
         totalInkLen: 0,
         peeking: false,
         peekTimer: null,
+        peekInterval: null,
         redraw: null
       };
+
+      function stopPeek() {
+        if (state.peekTimer) { clearTimeout(state.peekTimer); state.peekTimer = null; }
+        if (state.peekInterval) { clearInterval(state.peekInterval); state.peekInterval = null; }
+        state.peeking = false;
+        peekBtn.classList.remove('peeking');
+        peekBtn.textContent = '👀 提示';
+      }
 
       function updateBtn() {
         const hasWritten = state.totalInkLen >= 18;
@@ -1776,13 +1812,24 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
       canvas.addEventListener('pointercancel', endDraw);
 
       peekBtn.addEventListener('click', () => {
+        stopPeek();
         state.peeking = true;
+        let remain = 5;
+        peekBtn.classList.add('peeking');
+        peekBtn.textContent = `👀 提示 ${remain}s`;
         redraw();
-        if (state.peekTimer) clearTimeout(state.peekTimer);
+
+        state.peekInterval = setInterval(() => {
+          remain--;
+          if (remain > 0) {
+            peekBtn.textContent = `👀 提示 ${remain}s`;
+          }
+        }, 1000);
+
         state.peekTimer = setTimeout(() => {
-          state.peeking = false;
+          stopPeek();
           redraw();
-        }, 1800);
+        }, 5000);
       });
 
       clearBtn.addEventListener('click', () => {
@@ -1797,10 +1844,12 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
 
       doneBtn.addEventListener('click', () => {
         if (state.completed || state.totalInkLen < 18) return;
+        stopPeek();
         state.completed = true;
         playTone([523.25, 659.25, 783.99], 0.11);
         updateBtn();
         highlightNextBlankBox();
+        redraw();
 
         if (S.blankBoxes.every((b) => b.completed)) {
           $('sec2Status').textContent = '🌟';
